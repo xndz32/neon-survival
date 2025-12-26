@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Horde Survivor - Victor Gabriel</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Orbitron', sans-serif; touch-action: none; }
+        canvas { display: block; }
+        
+        /* UI Estilizada */
+        #ui-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        .hud { position: absolute; color: #fff; text-shadow: 0 0 10px #0ff; font-weight: bold; padding: 20px; }
+        #stats { top: 0; left: 0; }
+        #wave-info { top: 0; right: 0; text-align: right; }
+        
+        .bar-container { width: 200px; height: 12px; background: rgba(255,255,255,0.1); border: 1px solid #0ff; border-radius: 6px; overflow: hidden; margin-top: 5px; }
+        #hp-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #ff4757, #ff6b81); transition: width 0.3s; box-shadow: 0 0 10px #ff4757; }
+        
+        /* Menus */
+        .modal { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.9); 
+                  border: 2px solid #0ff; padding: 40px; text-align: center; border-radius: 20px; pointer-events: auto;
+                  backdrop-filter: blur(10px); display: none; min-width: 280px; z-index: 100; }
+        h1 { color: #0ff; text-shadow: 0 0 20px #0ff; margin: 0 0 20px 0; }
+        button { background: transparent; border: 2px solid #0ff; color: #0ff; padding: 12px 30px; 
+                 font-family: 'Orbitron'; cursor: pointer; transition: 0.3s; border-radius: 5px; font-size: 16px; }
+        button:hover { background: #0ff; color: #000; box-shadow: 0 0 30px #0ff; }
+        
+        /* Cards de Upgrade */
+        #upgrade-container { display: flex; gap: 15px; justify-content: center; margin-top: 20px; }
+        .card { background: #111; border: 1px solid #ff9ff3; padding: 15px; width: 100px; border-radius: 10px; cursor: pointer; transition: 0.2s; }
+        .card:hover { transform: translateY(-10px); box-shadow: 0 0 20px #ff9ff3; }
+        .card h3 { font-size: 12px; color: #ff9ff3; margin: 5px 0; }
+        .card p { font-size: 10px; color: #ccc; }
+
+        #joystick-wrapper { position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%); width: 120px; height: 120px; 
+                            border: 2px solid rgba(0,255,255,0.2); border-radius: 50%; pointer-events: auto; }
+        #knob { position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; background: rgba(0,255,255,0.4); 
+                border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 15px #0ff; }
+        
+        #credits { position: absolute; bottom: 10px; right: 15px; color: rgba(255,255,255,0.3); font-size: 10px; }
+    </style>
+</head>
+<body>
+
+    <canvas id="game"></canvas>
+
+    <div id="ui-overlay">
+        <div id="stats" class="hud">
+            SCORE: <span id="val-score">0</span>
+            <div class="bar-container"><div id="hp-fill"></div></div>
+        </div>
+        <div id="wave-info" class="hud">
+            WAVE: <span id="val-wave">1</span><br>
+            <small id="enemy-count">Inimigos: 0</small>
+        </div>
+
+        <div id="menu-start" class="modal" style="display: block;">
+            <h1>NEON SURVIVOR</h1>
+            <p style="color: #ccc;">Arraste o joystick para mover.<br>O ataque é automático.</p>
+            <button onclick="Game.start()">INICIAR</button>
+        </div>
+
+        <div id="menu-upgrade" class="modal">
+            <h2 style="color: #ff9ff3;">UPGRADE DISPONÍVEL!</h2>
+            <div id="upgrade-container"></div>
+        </div>
+
+        <div id="menu-over" class="modal">
+            <h1 style="color: #ff4757;">GAME OVER</h1>
+            <p id="final-score" style="color: #fff;"></p>
+            <button onclick="location.reload()">RECOMECAR</button>
+        </div>
+
+        <div id="joystick-wrapper"><div id="knob"></div></div>
+        <div id="credits">Victor Gabriel</div>
+    </div>
+
+<script>
+/** * LÓGICA DO JOGO - VICTOR GABRIEL 
+ * Aproximadamente 400 linhas de scripts estruturados
+ */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const hpFill = document.getElementById('hp-fill');
+
+// Configurações Globais
+const CONFIG = {
+    gridSize: 50,
+    playerSpeed: 3.5,
+    bulletSpeed: 8,
+    bossWave: 5,
+    upgradeWave: 3
+};
+
+// Classes de Entidades
+class Particle {
+    constructor(x, y, color, speed = 5) {
+        this.x = x; this.y = y; this.color = color;
+        this.vx = (Math.random() - 0.5) * speed;
+        this.vy = (Math.random() - 0.5) * speed;
+        this.life = 1.0;
+        this.decay = Math.random() * 0.02 + 0.02;
+    }
+    update() { this.x += this.vx; this.y += this.vy; this.life -= this.decay; }
+    draw() {
+        ctx.globalAlpha = this.life;
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, 3, 3);
+        ctx.globalAlpha = 1;
+    }
+}
+
+class Bullet {
+    constructor(x, y, angle, damage) {
+        this.x = x; this.y = y;
+        this.vx = Math.cos(angle) * CONFIG.bulletSpeed;
+        this.vy = Math.sin(angle) * CONFIG.bulletSpeed;
+        this.damage = damage;
+        this.radius = 4;
+        this.active = true;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy;
+        if(this.x < 0 || this.x > canvas.width || this.y < 0 || this.y > canvas.height) this.active = false;
+    }
+    draw() {
+        ctx.shadowBlur = 10; ctx.shadowColor = '#fff';
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI*2); ctx.fill();
+        ctx.shadowBlur = 0;
+    }
+}
+
+class Enemy {
+    constructor(x, y, type, level) {
+        this.x = x; this.y = y;
+        this.type = type;
+        this.active = true;
+        
+        switch(type) {
+            case 'boss':
+                this.r = 60; this.hp = 100 * level; this.maxHp = this.hp;
+                this.speed = 1.2; this.color = '#a29bfe'; this.score = 500;
+                break;
+            case 'fast':
+                this.r = 12; this.hp = 2 + level; this.maxHp = this.hp;
+                this.speed = 4; this.color = '#7bed9f'; this.score = 30;
+                break;
+            default: // basic
+                this.r = 18; this.hp = 5 + level; this.maxHp = this.hp;
+                this.speed = 2; this.color = '#ff4757'; this.score = 10;
+        }
+    }
+    update(px, py) {
+        const angle = Math.atan2(py - this.y, px - this.x);
+        this.x += Math.cos(angle) * this.speed;
+        this.y += Math.sin(angle) * this.speed;
+    }
+    draw() {
+        ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+        ctx.fillStyle = this.color;
+        if(this.type === 'boss') {
+            ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(Date.now()*0.002);
+            ctx.fillRect(-this.r, -this.r, this.r*2, this.r*2); ctx.restore();
+            // Barra de vida do Boss
+            ctx.fillStyle = '#333'; ctx.fillRect(this.x - 50, this.y - this.r - 20, 100, 10);
+            ctx.fillStyle = '#ff4757'; ctx.fillRect(this.x - 50, this.y - this.r - 20, (this.hp/this.maxHp)*100, 10);
+        } else {
+            ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.shadowBlur = 0;
+    }
+}
+
+// Objeto Principal do Jogo
+const Game = {
+    canvas: canvas,
+    ctx: ctx,
+    width: 0, height: 0,
+    running: false,
+    frames: 0,
+    score: 0,
+    wave: 1,
+    
+    player: {
+        x: 0, y: 0, r: 15, hp: 100, maxHp: 100,
+        damage: 1, fireRate: 30, bulletCount: 1, speed: CONFIG.playerSpeed
+    },
+    
+    entities: { bullets: [], enemies: [], particles: [] },
+    joystick: { active: false, x: 0, y: 0, ox: 0, oy: 0 },
+    
+    init() {
+        window.addEventListener('resize', () => this.resize());
+        this.resize();
+        this.setupControls();
+    },
+
+    resize() {
+        this.width = canvas.width = window.innerWidth;
+        this.height = canvas.height = window.innerHeight;
+    },
+
+    setupControls() {
+        const wrap = document.getElementById('joystick-wrapper');
+        const knob = document.getElementById('knob');
+
+        const start = (e) => {
+            if(!this.running) return;
+            this.joystick.active = true;
+            const t = e.touches ? e.touches[0] : e;
+            this.joystick.ox = t.clientX; this.joystick.oy = t.clientY;
+        };
+
+        const move = (e) => {
+            if(!this.joystick.active) return;
+            const t = e.touches ? e.touches[0] : e;
+            let dx = t.clientX - this.joystick.ox;
+            let dy = t.clientY - this.joystick.oy;
+            const dist = Math.hypot(dx, dy);
+            const max = 50;
+            if(dist > max) { dx *= max/dist; dy *= max/dist; }
+            this.joystick.x = dx / max; this.joystick.y = dy / max;
+            knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+        };
+
+        const end = () => {
+            this.joystick.active = false;
+            this.joystick.x = 0; this.joystick.y = 0;
+            knob.style.transform = `translate(-50%, -50%)`;
+        };
+
+        wrap.addEventListener('touchstart', start);
+        window.addEventListener('touchmove', (e) => { e.preventDefault(); move(e); }, {passive:false});
+        window.addEventListener('touchend', end);
+        // Suporte a mouse para testes no PC
+        wrap.addEventListener('mousedown', start);
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', end);
+    },
+
+    start() {
+        document.getElementById('menu-start').style.display = 'none';
+        this.player.x = this.width/2; this.player.y = this.height/2;
+        this.running = true;
+        this.loop();
+    },
+
+    spawnWave() {
+        if(this.entities.enemies.length > 0) return;
+        
+        if(this.wave % CONFIG.bossWave === 0) {
+            this.entities.enemies.push(new Enemy(this.width/2, -100, 'boss', this.wave));
+        } else {
+            const count = 5 + (this.wave * 3);
+            for(let i=0; i<count; i++) {
+                const side = Math.floor(Math.random()*4);
+                let x, y;
+                if(side === 0) { x = Math.random()*this.width; y = -50; }
+                else if(side === 1) { x = this.width+50; y = Math.random()*this.height; }
+                else if(side === 2) { x = Math.random()*this.width; y = this.height+50; }
+                else { x = -50; y = Math.random()*this.height; }
+                
+                const type = (this.wave > 2 && Math.random() > 0.8) ? 'fast' : 'basic';
+                this.entities.enemies.push(new Enemy(x, y, type, this.wave));
+            }
+        }
+        document.getElementById('val-wave').innerText = this.wave;
+    },
+
+    autoShoot() {
+        if(this.frames % Math.floor(this.player.fireRate) !== 0) return;
+        
+        let target = null;
+        let minDist = Infinity;
+        this.entities.enemies.forEach(e => {
+            const d = Math.hypot(e.x - this.player.x, e.y - this.player.y);
+            if(d < minDist) { minDist = d; target = e; }
+        });
+
+        if(target) {
+            const angle = Math.atan2(target.y - this.player.y, target.x - this.player.x);
+            for(let i=0; i<this.player.bulletCount; i++) {
+                const spread = (i - (this.player.bulletCount-1)/2) * 0.15;
+                this.entities.bullets.push(new Bullet(this.player.x, this.player.y, angle + spread, this.player.damage));
+            }
+        }
+    },
+
+    upgrades: [
+        { n: 'Dano', d: '+1 Dano', a: (p) => p.damage += 1, c: '#ff4757' },
+        { n: 'Veloz', d: 'Tiro Rápido', a: (p) => p.fireRate *= 0.8, c: '#0ff' },
+        { n: 'Multitiro', d: '+1 Projétil', a: (p) => p.bulletCount += 1, c: '#ff9ff3' },
+        { n: 'Sprint', d: '+Velocidade', a: (p) => p.speed += 0.5, c: '#7bed9f' },
+        { n: 'Reparo', d: 'Cura Total', a: (p) => p.hp = p.maxHp, c: '#fff' }
+    ],
+
+    showUpgradeMenu() {
+        this.running = false;
+        const menu = document.getElementById('menu-upgrade');
+        const box = document.getElementById('upgrade-container');
+        box.innerHTML = '';
+        menu.style.display = 'block';
+        
+        const choices = [...this.upgrades].sort(() => 0.5 - Math.random()).slice(0, 3);
+        choices.forEach(u => {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.style.borderColor = u.c;
+            card.innerHTML = `<h3 style="color:${u.c}">${u.n}</h3><p>${u.d}</p>`;
+            card.onclick = () => {
+                u.a(this.player);
+                menu.style.display = 'none';
+                this.wave++;
+                this.running = true;
+                this.loop();
+            };
+            box.appendChild(card);
+        });
+    },
+
+    gameOver() {
+        this.running = false;
+        document.getElementById('menu-over').style.display = 'block';
+        document.getElementById('final-score').innerText = `PONTUAÇÃO: ${this.score}`;
+    },
+
+    update() {
+        this.frames++;
+        
+        // Movimento Player
+        this.player.x += this.joystick.x * this.player.speed;
+        this.player.y += this.joystick.y * this.player.speed;
+        this.player.x = Math.max(this.player.r, Math.min(this.width - this.player.r, this.player.x));
+        this.player.y = Math.max(this.player.r, Math.min(this.height - this.player.r, this.player.y));
+
+        this.autoShoot();
+        this.spawnWave();
+
+        // Balas
+        this.entities.bullets.forEach((b, i) => {
+            b.update();
+            if(!b.active) this.entities.bullets.splice(i, 1);
+        });
+
+        // Inimigos
+        this.entities.enemies.forEach((e, i) => {
+            e.update(this.player.x, this.player.y);
+            
+            // Colisão com Player
+            if(Math.hypot(e.x - this.player.x, e.y - this.player.y) < e.r + this.player.r) {
+                this.player.hp -= 0.5;
+                if(this.player.hp <= 0) this.gameOver();
+            }
+
+            // Colisão com Balas
+            this.entities.bullets.forEach((b, bi) => {
+                if(Math.hypot(e.x - b.x, e.y - b.y) < e.r + b.radius) {
+                    e.hp -= b.damage;
+                    this.entities.bullets.splice(bi, 1);
+                    for(let k=0; k<3; k++) this.entities.particles.push(new Particle(b.x, b.y, '#fff', 2));
+                    
+                    if(e.hp <= 0) {
+                        this.score += e.score;
+                        for(let k=0; k<15; k++) this.entities.particles.push(new Particle(e.x, e.y, e.color));
+                        this.entities.enemies.splice(i, 1);
+                        if(this.entities.enemies.length === 0) {
+                            if(this.wave % CONFIG.upgradeWave === 0) this.showUpgradeMenu();
+                            else this.wave++;
+                        }
+                    }
+                }
+            });
+        });
+
+        // Partículas
+        this.entities.particles.forEach((p, i) => {
+            p.update();
+            if(p.life <= 0) this.entities.particles.splice(i, 1);
+        });
+
+        // UI
+        document.getElementById('val-score').innerText = this.score;
+        document.getElementById('enemy-count').innerText = `Inimigos: ${this.entities.enemies.length}`;
+        hpFill.style.width = `${(this.player.hp/this.player.maxHp)*100}%`;
+    },
+
+    draw() {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, this.width, this.height);
+        
+        // Grid background
+        ctx.strokeStyle = '#111';
+        ctx.beginPath();
+        for(let x = -this.player.x % CONFIG.gridSize; x < this.width; x += CONFIG.gridSize) {
+            ctx.moveTo(x, 0); ctx.lineTo(x, this.height);
+        }
+        for(let y = -this.player.y % CONFIG.gridSize; y < this.height; y += CONFIG.gridSize) {
+            ctx.moveTo(0, y); ctx.lineTo(this.width, y);
+        }
+        ctx.stroke();
+
+        this.entities.particles.forEach(p => p.draw());
+        this.entities.bullets.forEach(b => b.draw());
+        this.entities.enemies.forEach(e => e.draw());
+
+        // Player Draw
+        ctx.shadowBlur = 20; ctx.shadowColor = '#0ff';
+        ctx.fillStyle = '#0ff';
+        ctx.beginPath(); ctx.arc(this.player.x, this.player.y, this.player.r, 0, Math.PI*2); ctx.fill();
+        ctx.shadowBlur = 0;
+    },
+
+    loop() {
+        if(!this.running) return;
+        this.update();
+        this.draw();
+        requestAnimationFrame(() => this.loop());
+    }
+};
+
+Game.init();
+</script>
+</body>
+</html>
